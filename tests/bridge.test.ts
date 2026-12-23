@@ -29,10 +29,12 @@ import {
 	READ_ME_FDROID_URL,
 	READ_ME_SETUP_STEPS,
 	shouldShowBridgeSetup,
+	makeRequestUrlTransport,
 	ReadMeBridgeEngine,
 	type BridgeRequest,
 	type BridgeResponse,
 	type BridgeTransport,
+	type RequestUrlLike,
 } from "../src/engines/bridge/readMe.ts";
 import { EngineUnavailableError, type SpeechChunk, type SpeechEngine, type SynthRequest } from "../src/audio/types.ts";
 
@@ -46,6 +48,8 @@ function check(name: string, cond: boolean, detail = ""): void {
 }
 
 // --- Browser stand-ins (same block as tests/fallback.test.ts) -------------
+
+(globalThis as Record<string, unknown>).window = globalThis;
 
 class FakeAudio {
 	src = "";
@@ -229,6 +233,54 @@ async function caught(p: Promise<unknown>): Promise<Error | null> {
 	} catch (err) {
 		return err as Error;
 	}
+}
+
+// --- B0: Obsidian requestUrl adapter bypasses WebView CORS -----------------
+
+console.log("B0 requestUrl mapping, headers, timeout and abort");
+{
+	const seen: Parameters<RequestUrlLike>[0][] = [];
+	const transport = makeRequestUrlTransport(async (params) => {
+		seen.push(params);
+		return {
+			status: 401,
+			headers: { "Content-Type": "application/json", "X-Bridge": "read-me" },
+			arrayBuffer: new TextEncoder().encode("denied").buffer as ArrayBuffer,
+		};
+	});
+	const response = await transport({
+		method: "POST",
+		url: `http://${BRIDGE_HOST}:8787/play`,
+		headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "text/plain; charset=utf-8" },
+		body: SECRET_TEXT,
+		timeoutMs: 100,
+	});
+	const params = seen[0]!;
+	check("requestUrl receives URL, method, headers and body", params.url.endsWith("/play") && params.method === "POST" && params.headers.Authorization === `Bearer ${TOKEN}` && params.body === SECRET_TEXT);
+	check("requestUrl gets throw: false, so an HTTP error is a response", params.throw === false && response.status === 401);
+	check("arrayBuffer is mapped", new TextDecoder().decode(response.body) === "denied");
+	check("response header lookup is case-insensitive", response.header("content-type") === "application/json" && response.header("X-BRIDGE") === "read-me");
+	check("a missing response header is null", response.header("missing") === null);
+}
+{
+	const hung = makeRequestUrlTransport(() => new Promise(() => undefined));
+	const err = await caught(hung({ method: "GET", url: `http://${BRIDGE_HOST}:8787/health`, headers: {}, timeoutMs: 5 }));
+	check("a hung native request times out", err?.message === "Timed out.", err?.message);
+	const controller = new AbortController();
+	const pending = caught(hung({ method: "GET", url: `http://${BRIDGE_HOST}:8787/status`, headers: {}, timeoutMs: 10_000, signal: controller.signal }));
+	controller.abort();
+	check("Stop abandons an in-flight native request with AbortError", (await pending)?.name === "AbortError");
+}
+{
+	let calls = 0;
+	const transport = makeRequestUrlTransport(async () => {
+		calls += 1;
+		return { status: 200, headers: {}, arrayBuffer: new ArrayBuffer(0) };
+	});
+	const controller = new AbortController();
+	controller.abort();
+	const err = await caught(transport({ method: "GET", url: `http://${BRIDGE_HOST}:8787/health`, headers: {}, timeoutMs: 100, signal: controller.signal }));
+	check("an already-aborted request does not reach requestUrl", err?.name === "AbortError" && calls === 0, `${err?.name} calls=${calls}`);
 }
 
 // --- B1: the user's rate goes to Read Me, once -------------------------------

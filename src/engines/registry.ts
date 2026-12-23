@@ -2,6 +2,7 @@ import { Platform } from "obsidian";
 import type { EngineId, SpeechEngine } from "../audio/types";
 import { shouldConstructBridgeEngine, shouldConstructLinuxDesktopEngines } from "./platform";
 import { ReadMeBridgeEngine, type BridgeConfig } from "./bridge/readMe";
+import { readMeRequestUrlTransport } from "./bridge/requestUrlTransport";
 import { DEFAULT_PIPER_PORT, PiperEngine, type PiperConfig, type PiperTransport } from "./piper/piper";
 import { requestUrlTransport } from "./piper/requestUrlTransport";
 import { EspeakEngine } from "./system/espeak";
@@ -41,7 +42,7 @@ export function createEngines(
 	// Read Me Offline is an Android app; nowhere else can its bridge be
 	// listening (NRL-130, docs/adr/0036).
 	if (shouldConstructBridgeEngine(Platform)) {
-		engines.push(new ReadMeBridgeEngine(bridgeConfig));
+		engines.push(new ReadMeBridgeEngine(bridgeConfig, readMeRequestUrlTransport));
 	}
 
 	// espeak-ng and spd-say are Linux-only system binaries: constructing

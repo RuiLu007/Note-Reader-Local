@@ -77,10 +77,16 @@ standalone Android reader in its own repo, which serves the bridge as a second j
 11. **The voice is Read Me's setting** (its R-S01). The plugin displays what `/health`
     reports and marks it `local: "unknown"`, because filtering network voices is Read
     Me's job (its R-M06) and this plugin does not vouch for another app's claim.
-12. **HTTP goes through `fetch`**, since Read Me answers the CORS preflight and puts
-    `Access-Control-Allow-Origin: http://localhost` on every response (its R-M12). If
-    that fails on a device, the transport is one injectable function and `CapacitorHttp`
-    can replace it.
+12. **HTTP goes through Obsidian's native `requestUrl` layer.** The original
+    `fetch` transport depended on Read Me returning CORS headers for the exact
+    WebView origin. On a Xiaomi Android device the loopback `/health` route was
+    reachable in Chrome while the plugin could not read it from Obsidian,
+    consistent with Read Me allowing `http://localhost` but not that WebView's
+    origin. `requestUrl` does not apply renderer CORS policy. The adapter keeps
+    error HTTP statuses as responses and races each native request against the
+    existing timeout and AbortSignal. Obsidian does not expose cancellation for
+    an in-flight `requestUrl`, so a timed-out or stopped call is abandoned rather
+    than cancelled; all targets remain fixed to `127.0.0.1`.
 
 Kokoro also stops claiming to be available where it cannot run: `isAvailable()` now
 checks WebAssembly SIMD first (`wasmSimdSupported`). Every packed ORT build, including

@@ -379,6 +379,12 @@ Full notices and license texts are in `THIRD_PARTY_NOTICES.md`, and are also app
 
 ## Changelog
 
+### 0.4.1
+
+- Android: Read Me Offline bridge requests now use Obsidian's native request layer instead of
+  WebView `fetch`, so a device-specific WebView origin cannot block the loopback bridge through
+  CORS. The bridge remains fixed to `127.0.0.1` and note text stays on the device.
+
 ### 0.3.0
 
 - Linux: optional Piper engine that speaks through a Piper HTTP server you run yourself on

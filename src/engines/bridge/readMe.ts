@@ -133,6 +133,88 @@ export interface BridgeRequest {
  */
 export type BridgeTransport = (req: BridgeRequest) => Promise<BridgeResponse>;
 
+/** The slice of Obsidian's `requestUrl` used by the Android bridge. */
+export type RequestUrlLike = (params: {
+	url: string;
+	method: string;
+	headers: Record<string, string>;
+	body?: string;
+	throw: boolean;
+}) => Promise<{ status: number; headers: Record<string, string>; arrayBuffer: ArrayBuffer }>;
+
+function abortError(): Error {
+	return new DOMException("Aborted", "AbortError");
+}
+
+/**
+ * Obsidian's native request cannot be cancelled, so timeout and Stop abandon
+ * the pending loopback request. No response from it can resume this promise.
+ */
+function withDeadline<T>(promise: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(abortError());
+			return;
+		}
+		const finish = (): void => {
+			window.clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+		};
+		const onAbort = (): void => {
+			finish();
+			reject(abortError());
+		};
+		const timer = window.setTimeout(() => {
+			finish();
+			reject(new Error("Timed out."));
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+		promise.then(
+			(value) => {
+				finish();
+				resolve(value);
+			},
+			(err: unknown) => {
+				finish();
+				reject(err instanceof Error ? err : new Error("Request failed."));
+			},
+		);
+	});
+}
+
+/**
+ * Adapt Obsidian's native `requestUrl` to the bridge transport.
+ *
+ * Android WebView `fetch` enforces CORS against Read Me's narrow allowed
+ * origin. `requestUrl` uses Obsidian's native request layer instead, so the
+ * loopback response is readable regardless of the WebView origin. Error HTTP
+ * statuses remain responses and timeout/Stop still reject the engine call.
+ */
+export function makeRequestUrlTransport(requestUrl: RequestUrlLike): BridgeTransport {
+	return async (req) => {
+		if (req.signal?.aborted) throw abortError();
+		const pending = requestUrl({
+			url: req.url,
+			method: req.method,
+			headers: req.headers,
+			body: req.body,
+			throw: false,
+		});
+		const res = await withDeadline(pending, req.timeoutMs, req.signal);
+		return {
+			status: res.status,
+			header: (name) => {
+				const wanted = name.toLowerCase();
+				for (const [key, value] of Object.entries(res.headers)) {
+					if (key.toLowerCase() === wanted) return value;
+				}
+				return null;
+			},
+			body: res.arrayBuffer,
+		};
+	};
+}
+
 /** What `/health` reported, kept for the settings UI and the size check. */
 export interface BridgeHealth {
 	ok: boolean;
@@ -145,39 +227,6 @@ export interface BridgeHealth {
 	/** Read Me reads the chunks itself (`/play`, its ADR 0014). Required since Read Me 1.1.0. */
 	play: boolean;
 }
-
-/**
- * The default transport: `fetch` with an abort-driven timeout.
- *
- * `fetch` rather than `CapacitorHttp`: Read Me answers the CORS preflight and
- * puts `Access-Control-Allow-Origin: http://localhost` on every response,
- * errors included (its R-M12), so a WebView `fetch` can read status and
- * headers. That is a claim about the other app, which is why NRL-130 requires
- * it measured on a device rather than assumed.
- */
-export const fetchTransport: BridgeTransport = async (req) => {
-	const controller = new AbortController();
-	const timer = window.setTimeout(() => controller.abort(), req.timeoutMs);
-	const onAbort = (): void => controller.abort();
-	req.signal?.addEventListener("abort", onAbort, { once: true });
-	try {
-		const res = await fetch(req.url, {
-			method: req.method,
-			headers: req.headers,
-			body: req.body,
-			signal: controller.signal,
-			// No cookies, no cache: nothing about a loopback call should
-			// persist anywhere, and a cached /health would lie.
-			credentials: "omit",
-			cache: "no-store",
-		});
-		const body = await res.arrayBuffer();
-		return { status: res.status, header: (name) => res.headers.get(name), body };
-	} finally {
-		window.clearTimeout(timer);
-		req.signal?.removeEventListener("abort", onAbort);
-	}
-};
 
 function validPort(port: number): boolean {
 	return Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -306,7 +355,7 @@ export class ReadMeBridgeEngine implements SpeechEngine {
 
 	constructor(
 		private readonly config: () => BridgeConfig,
-		private readonly transport: BridgeTransport = fetchTransport,
+		private readonly transport: BridgeTransport,
 		private readonly sleep: (ms: number) => Promise<void> = (ms) =>
 			new Promise((resolve) => window.setTimeout(resolve, ms)),
 	) {}

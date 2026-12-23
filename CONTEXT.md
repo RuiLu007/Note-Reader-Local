@@ -98,7 +98,8 @@ src/
 │   ├── webspeech.ts            browser speechSynthesis
 │   ├── platform.ts             which platform constructs which engines (Linux desktop, Android app)
 │   ├── bridge/
-│   │   └── readMe.ts           Read Me Offline's loopback bridge, Android only (ADR 0036)
+│   │   ├── readMe.ts           Read Me Offline's loopback bridge, Android only (ADR 0036)
+│   │   └── requestUrlTransport.ts  binds Obsidian's native requestUrl to avoid WebView CORS
 │   ├── piper/
 │   │   ├── piper.ts            optional Piper engine over a user-run 127.0.0.1 server, Linux desktop (ADR 0040)
 │   │   └── requestUrlTransport.ts  binds Obsidian's requestUrl as the Piper transport

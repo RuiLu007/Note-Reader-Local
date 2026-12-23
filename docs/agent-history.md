@@ -1913,6 +1913,15 @@ owns playback (`ownsPlayback: true`, a `pause`/`resume` pair over `/control`), s
 `GET /status` to `isAvailable()` after `/health` passes, because `/health` takes no token and a
 wrong stored token read as Connected; a 401 there is reported as a rejected token.
 
+**Fork 0.4.1 changes only the Android bridge transport.** A Xiaomi device could open
+`http://127.0.0.1:8787/health` in Chrome while Obsidian still reported no bridge response.
+Read Me emits CORS headers only for `Origin: http://localhost`, so the plugin now binds the
+bridge to Obsidian's native `requestUrl` instead of renderer `fetch`. The adapter mapping,
+case-insensitive response headers, timeout and pre-aborted request are exercised in
+`tests/bridge.test.ts`; no real Android Obsidian was available in the build session, so the
+user-facing fix remains device-unverified. Native requests cannot be cancelled once started;
+timeout or Stop abandons the promise while the loopback request may finish.
+
 Measured 2026-10-26 on the reference Pixel 9 Pro XL (Android 17), Read Me Offline 1.1.0
 (`app.marmalade.tts`, voice `kitten-direct-v0_8:Bruno`), plugin 0.3.0 built at `8bda763` and
 written into the phone vault over CDP, a synthetic 61-passage note: with the screen off and
